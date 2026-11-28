@@ -127,22 +127,72 @@ final class CompositeFieldValidator implements ValidatorInterface
      */
     public function validate(object $data): ValidationResult
     {
-        // Finalize current builder if still open
+        return $this->run($data, $this->rules());
+    }
+
+    /**
+     * Validates only the listed fields of the given object (since 1.9).
+     *
+     * Normal, break and element rules run for listed fields only: a break rule of a
+     * field not listed stops nothing, an element rule of a field not listed reports
+     * nothing. A listed field without a registered rule yields no finding. `[]` checks
+     * no field. `excludeFields()` and `Absent` skipping apply as in `validate()`.
+     *
+     * @param object $data
+     * @param array<string> $fields property names to check
+     * @return ValidationResult
+     */
+    public function validateFields(object $data, array $fields): ValidationResult
+    {
+        $selected = array_flip($fields);
+        $rules = [];
+        foreach ($this->rules() as $validateType => $fieldRules) {
+            $rules[$validateType] = array_intersect_key($fieldRules, $selected);
+        }
+
+        return $this->run($data, $rules);
+    }
+
+    /**
+     * Finalizes a still open builder and returns all registered rules by validate type.
+     *
+     * @return array<string, array<string, array<array{
+     *     class: class-string<ValueValidatorInterface>,
+     *     options: array<mixed>
+     * }>>>
+     */
+    private function rules(): array
+    {
         if ($this->currentBuilder !== null) {
             $this->currentBuilder->end();
             $this->currentBuilder = null;
         }
 
+        return $this->fieldValidators;
+    }
+
+    /**
+     * Runs the given rules against the object: break rules first, then normal, then element rules.
+     *
+     * @param object $data
+     * @param array<string, array<string, array<array{
+     *     class: class-string<ValueValidatorInterface>,
+     *     options: array<mixed>
+     * }>>> $rules
+     * @return ValidationResult
+     */
+    private function run(object $data, array $rules): ValidationResult
+    {
         $errors = [];
         $kinds = [];
 
         // Check break validators first
-        if ($this->shouldBreak($data)) {
+        if ($this->shouldBreak($data, $rules[self::VALIDATE_BREAK])) {
             return new ValidationResult($errors, $kinds);
         }
 
         // Execute normal validators
-        foreach ($this->fieldValidators[self::VALIDATE_NORMAL] as $fieldName => $validatorConfigs) {
+        foreach ($rules[self::VALIDATE_NORMAL] as $fieldName => $validatorConfigs) {
             // Skip excluded fields
             if ($this->shouldSkipField($data, $fieldName)) {
                 continue;
@@ -167,7 +217,7 @@ final class CompositeFieldValidator implements ValidatorInterface
         }
 
         // Execute element validators: every element of a list field, keyed "{field}[{index}]"
-        foreach ($this->fieldValidators[self::VALIDATE_EACH] as $fieldName => $validatorConfigs) {
+        foreach ($rules[self::VALIDATE_EACH] as $fieldName => $validatorConfigs) {
             if ($this->shouldSkipField($data, $fieldName)) {
                 continue;
             }
@@ -212,11 +262,15 @@ final class CompositeFieldValidator implements ValidatorInterface
      * Checks if any break validator fails.
      *
      * @param object $data
+     * @param array<string, array<array{
+     *     class: class-string<ValueValidatorInterface>,
+     *     options: array<mixed>
+     * }>> $breakRules
      * @return bool
      */
-    private function shouldBreak(object $data): bool
+    private function shouldBreak(object $data, array $breakRules): bool
     {
-        foreach ($this->fieldValidators[self::VALIDATE_BREAK] as $fieldName => $validatorConfigs) {
+        foreach ($breakRules as $fieldName => $validatorConfigs) {
             if ($this->shouldSkipField($data, $fieldName)) {
                 continue;
             }
