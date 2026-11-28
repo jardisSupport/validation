@@ -27,6 +27,20 @@ use ReflectionProperty;
  * class therefore stay separate. The root object keeps its `lcfirst` short name
  * (strip it via `ValidationResult::toFields($root)`). Field path mode implies
  * indexed lists; `$indexedLists` has no additional effect then.
+ *
+ * With `$selection` (opt-in, since 1.9) the caller decides per reached object
+ * which of its fields are checked. The closure `fn(object $object): ?array` is
+ * asked once for every reached object with a registered validator and answers:
+ *  - `null`  — all registered fields of this object (as without selection),
+ *  - a list of property names — only these fields,
+ *  - `[]`    — no field of this object.
+ * Whatever the answer, the run still descends into child objects and lists and
+ * asks the selection again there; paths, `Absent` skipping and the visit guard
+ * stay as they are. A `CompositeFieldValidator` checks the listed fields only
+ * (break and element rules of fields not listed do not run). Any other
+ * registered validator cannot check single fields: it is skipped on `[]` and
+ * called whole on any non-empty list. Without selection (`null`, the default)
+ * the result is the same as without this parameter.
  */
 final class ObjectValidator implements ValidatorInterface
 {
@@ -34,7 +48,9 @@ final class ObjectValidator implements ValidatorInterface
         private readonly ValidatorRegistry $registry,
         private readonly ?ValidationContext $context = null,
         private readonly bool $indexedLists = false,
-        private readonly bool $fieldPaths = false
+        private readonly bool $fieldPaths = false,
+        /** @var (\Closure(object): ?list<string>)|null */
+        private readonly ?\Closure $selection = null
     ) {
     }
 
@@ -76,7 +92,7 @@ final class ObjectValidator implements ValidatorInterface
 
             // Execute registered validator for this object type
             if ($validator = $this->registry->getValidator($object)) {
-                $result = $validator->validate($object);
+                $result = $this->runValidator($validator, $object);
                 $errors = $result->getErrors();
                 $kinds = $result->getKinds();
             }
@@ -90,6 +106,45 @@ final class ObjectValidator implements ValidatorInterface
         } finally {
             $context->exitLevel();
         }
+    }
+
+    /**
+     * Runs the registered validator of one object, narrowed to the caller's selection.
+     *
+     * @param ValidatorInterface $validator
+     * @param object $object
+     * @return ValidationResult
+     */
+    private function runValidator(ValidatorInterface $validator, object $object): ValidationResult
+    {
+        if ($this->selection === null) {
+            return $validator->validate($object);
+        }
+
+        $fields = $this->selectFields($this->selection, $object);
+
+        if ($fields === null) {
+            return $validator->validate($object);
+        }
+
+        if ($validator instanceof CompositeFieldValidator) {
+            return $validator->validateFields($object, $fields);
+        }
+
+        // A validator that cannot check single fields: nothing selected skips it, anything else runs it whole
+        return $fields === [] ? new ValidationResult() : $validator->validate($object);
+    }
+
+    /**
+     * Asks the selection for the fields of one object (the return type rejects any other answer).
+     *
+     * @param \Closure(object): ?list<string> $selection
+     * @param object $object
+     * @return list<string>|null
+     */
+    private function selectFields(\Closure $selection, object $object): ?array
+    {
+        return $selection($object);
     }
 
     /**

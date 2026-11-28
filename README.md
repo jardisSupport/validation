@@ -168,6 +168,38 @@ $result->toFields('order');
 - `fieldPaths` implies indexed lists. Without the flag the result is byte-identical to 1.5.
 - `toFields()` needs `jardissupport/contracts` `^2.7` (required since 1.6).
 
+### Checking only selected fields (opt-in, since 1.9)
+
+Pass a `selection` closure to decide per object which fields are checked. It is asked once for
+every reached object with a registered validator, `fn(object $object): ?array`, and answers with one
+of three values:
+
+| Answer | Effect on this object |
+|---|---|
+| `null` | all registered fields are checked (as without selection) |
+| `['street', 'zip']` | only these property names are checked |
+| `[]` | no field is checked |
+
+```php
+$validator = new ObjectValidator(
+    $registry,
+    fieldPaths: true,
+    selection: fn(object $object): ?array => $object === $address ? ['street'] : [],
+);
+$validator->validate($order)->toFields('order');
+// [['field' => 'customer.address.street', 'reason' => 'missing', 'message' => '...']]
+```
+
+- Whatever the answer, the run still descends into child objects and lists and asks again there;
+  paths keep their full form even when the ancestors check no field.
+- A `CompositeFieldValidator` runs normal, break and element rules of the listed fields only
+  (`validateFields($object, $fields)`): a break rule of a field not listed stops nothing, an
+  element rule of a field not listed reports nothing; a listed field without a rule yields nothing.
+- Any other registered validator cannot check single fields: skipped on `[]`, called whole on any
+  non-empty list.
+- `Absent` stays skipped, the visit guard against cycles stays.
+- Without selection (default `null`) the result is the same as before (byte-identical to 1.8).
+
 ### Injection via the port
 
 `ObjectValidator` implements `JardisSupport\Contract\Validation\ValidatorInterface` (injection per port; from the next minor), so consumers can type against the port instead of the class:
