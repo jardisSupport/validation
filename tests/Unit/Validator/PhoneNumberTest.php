@@ -102,6 +102,7 @@ final class PhoneNumberTest extends TestCase
             '123-456-7890',
             '(123) 456-7890',
             '123.456.7890',
+            '0221/1234567',
         ];
 
         foreach ($formattedPhones as $phone) {
