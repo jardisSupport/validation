@@ -71,7 +71,7 @@ final class PhoneNumber implements ValueValidatorInterface
         $requireInternational = $options['requireInternational'] ?? false;
 
         // Remove common formatting characters
-        $cleaned = str_replace([' ', '-', '(', ')', '.'], '', $value);
+        $cleaned = str_replace([' ', '-', '(', ')', '.', '/'], '', $value);
 
         // Check if country-specific pattern exists
         if ($countryCode !== null) {
